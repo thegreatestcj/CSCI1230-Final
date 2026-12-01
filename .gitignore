@@ -1,0 +1,8 @@
+/build
+/bin
+/assets/brickadia
+/cmake-build-debug-visual-studio
+/cmake-build-release-visual-studio
+
+*.spv
+/tests/out
