@@ -110,7 +110,7 @@ private:
 
 
         GLint lightCount = -1;
-        std::array<LightUniforms, 8> lights{};
+        std::array<LightUniforms, 128> lights{};
     };
 
     ShaderUniforms m_uniforms{};
@@ -120,5 +120,72 @@ private:
 
     GLuint m_fallbackTexture = 0;
 
+    //=======Project 6 gear up start:
+
+
+
+    // Project 6: Offscreen framebuffer
+    GLuint m_sceneFBO = 0;
+    GLuint m_colorTexture = 0;
+    GLuint m_depthTexture = 0;
+
+    // Framebuffer dimensions in physical pixels
+    int m_fboWidth = 0;
+    int m_fboHeight = 0;
+
+    // Fullscreen rendering
+    GLuint m_fullscreenVAO = 0;
+    GLuint m_fullscreenShader = 0;
+
+    // 0: forward, 1: depth, 2: position, 3: normal,
+    // 4: diffuse, 5: ambient, 6: specular, 7: deferred
+    int m_renderMode = 0;
+
+    void createFramebuffer(int width, int height);
+    void deleteFramebuffer();
+    void renderScene(bool geometryPass = false);
+    void renderFullscreen();
+
+
+    // Project 6: G-buffer attachments
+    GLuint m_gBufferFBO = 0;
+
+    GLuint m_gPosition = 0;
+    GLuint m_gNormal = 0;
+    GLuint m_gDiffuse = 0;
+    GLuint m_gAmbient = 0;
+    GLuint m_gSpecular = 0;
+
+    GLuint m_geometryShader = 0;
+
+    ShaderUniforms m_geometryUniforms{};
+
+    void createGBuffer();
+    GLuint createGBufferTexture(GLenum attachment);
+    void cacheShaderUniforms(GLuint program, ShaderUniforms& uniforms);
+
+
+    // Deferred lighting
+    GLuint m_lightingShader = 0;
+    ShaderUniforms m_lightingUniforms{};
+
+    void renderLightingPass();
+    void uploadLightingUniforms(const ShaderUniforms& uniforms);
+
+
+
+
+    // GPU performance benchmarking, chatgpt recommendations
+    GLuint m_timerQuery = 0;
+
+    bool m_benchmarkEnabled = false;
+
+    double m_totalGpuTime = 0.0;
+    int m_benchmarkFrames = 0;
+    int m_warmupFrames = 0;
+
+    void beginBenchmark();
+    void endBenchmark();
+    void resetBenchmark();
 
 };

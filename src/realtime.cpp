@@ -62,6 +62,36 @@ void Realtime::finish() {
     if (m_fallbackTexture != 0) glDeleteTextures(1, &m_fallbackTexture);
     m_fallbackTexture = 0;
 
+
+
+    // Project 6: Release framebuffer resources
+    deleteFramebuffer();
+
+    // Release fullscreen rendering resources
+    if (m_fullscreenVAO != 0) glDeleteVertexArrays(1, &m_fullscreenVAO);
+    if (m_fullscreenShader != 0) glDeleteProgram(m_fullscreenShader);
+
+    m_fullscreenVAO = 0;
+    m_fullscreenShader = 0;
+
+
+    // Release geometry pass shader
+    if (m_geometryShader != 0) glDeleteProgram(m_geometryShader);
+    m_geometryShader = 0;
+
+
+    // Release deferred lighting shader
+    if (m_lightingShader != 0) glDeleteProgram(m_lightingShader);
+    m_lightingShader = 0;
+
+
+
+    // Release GPU timing query
+    if (m_timerQuery != 0) glDeleteQueries(1, &m_timerQuery);
+    m_timerQuery = 0;
+
+
+
     doneCurrent();
 }
 
@@ -80,6 +110,17 @@ void Realtime::initializeGL() {
     }
     std::cout << "Initialized GL: Version " << glewGetString(GLEW_VERSION) << std::endl;
 
+
+
+    // Check GPU shader uniform capacity --> from chatgpt
+    GLint maxFragmentUniforms = 0;
+    glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &maxFragmentUniforms);
+
+    std::cout << "Max fragment uniform components: " << maxFragmentUniforms << std::endl;
+
+
+
+
     // Allows OpenGL to draw objects appropriately on top of one another
     glEnable(GL_DEPTH_TEST);
     // Tells OpenGL to only draw the front face
@@ -96,46 +137,7 @@ void Realtime::initializeGL() {
     // Compile shaders
     m_shaderProgram = ShaderLoader::createShaderProgram(":/resources/shaders/default.vert", ":/resources/shaders/default.frag");
 
-    // Get shader uniform locations once after linking
-    auto getUniform = [this](const std::string& name) {
-        return glGetUniformLocation(m_shaderProgram, name.c_str());
-    };
-
-    m_uniforms.mvp = getUniform("mvp");
-    m_uniforms.model = getUniform("model");
-    m_uniforms.normalMatrix = getUniform("normalMatrix");
-    m_uniforms.cameraPos = getUniform("cameraPos");
-
-    m_uniforms.ka = getUniform("ka");
-    m_uniforms.kd = getUniform("kd");
-    m_uniforms.ks = getUniform("ks");
-
-    m_uniforms.materialAmbient = getUniform("materialAmbient");
-    m_uniforms.materialDiffuse = getUniform("materialDiffuse");
-    m_uniforms.materialSpecular = getUniform("materialSpecular");
-    m_uniforms.shininess = getUniform("shininess");
-
-    //extra credit 1
-    m_uniforms.diffuseTexture = getUniform("diffuseTexture");
-    m_uniforms.useTexture = getUniform("useTexture");
-    m_uniforms.textureRepeat = getUniform("textureRepeat");
-    m_uniforms.textureBlend = getUniform("textureBlend");
-
-    m_uniforms.lightCount = getUniform("lightCount");
-
-    // Cache uniform locations for eight possible lights
-    for (int i = 0; i < 8; i++) {
-        std::string prefix = "lights[" + std::to_string(i) + "].";
-        LightUniforms& u = m_uniforms.lights[i];
-
-        u.type = getUniform(prefix + "type");
-        u.color = getUniform(prefix + "color");
-        u.position = getUniform(prefix + "position");
-        u.direction = getUniform(prefix + "direction");
-        u.attenuation = getUniform(prefix + "attenuation");
-        u.angle = getUniform(prefix + "angle");
-        u.penumbra = getUniform(prefix + "penumbra");
-    }
+   cacheShaderUniforms(m_shaderProgram, m_uniforms);
 
     // One VAO/VBO per primitive type
     for (MeshGPU& mesh : m_meshes) {
@@ -175,7 +177,285 @@ void Realtime::initializeGL() {
     glBindTexture(GL_TEXTURE_2D, 0);
 
 
+    // Project 6: Compile fullscreen shader
+    m_fullscreenShader = ShaderLoader::createShaderProgram(":/resources/shaders/fullscreen.vert", ":/resources/shaders/fullscreen.frag");
+
+    // Fullscreen triangle needs a VAO but no VBO
+    glGenVertexArrays(1, &m_fullscreenVAO);
+
+
+
+    // Geometry pass uses existing vertex transformations
+    m_geometryShader = ShaderLoader::createShaderProgram(":/resources/shaders/default.vert", ":/resources/shaders/geometry.frag");
+
+    if (m_geometryShader != 0) cacheShaderUniforms(m_geometryShader, m_geometryUniforms);
+
+
+
+    // Deferred lighting uses fullscreen geometry
+    m_lightingShader = ShaderLoader::createShaderProgram(":/resources/shaders/fullscreen.vert", ":/resources/shaders/lighting.frag");
+
+    if (m_lightingShader != 0) cacheShaderUniforms(m_lightingShader, m_lightingUniforms);
+
+
+
+
+
+    // Allocate GPU timing query //chatgpt
+    if (GLEW_VERSION_3_3 || GLEW_ARB_timer_query) {
+        glGenQueries(1, &m_timerQuery);
+    } else {
+        std::cerr << "GPU timer queries are unavailable." << std::endl;
+    }
+
 }
+
+
+//chatgpt gpu benchmarking =========
+
+void Realtime::resetBenchmark() {
+    m_totalGpuTime = 0.0;
+    m_benchmarkFrames = 0;
+    m_warmupFrames = 0;
+}
+
+void Realtime::beginBenchmark() {
+    if (!m_benchmarkEnabled || m_timerQuery == 0) return;
+
+    glBeginQuery(GL_TIME_ELAPSED, m_timerQuery);
+}
+
+void Realtime::endBenchmark() {
+    if (!m_benchmarkEnabled || m_timerQuery == 0) return;
+
+    glEndQuery(GL_TIME_ELAPSED);
+
+    // Retrieve GPU execution time in nanoseconds
+    GLuint64 elapsed = 0;
+    glGetQueryObjectui64v(m_timerQuery, GL_QUERY_RESULT, &elapsed);
+
+    // Discard initial warmup frames
+    if (m_warmupFrames < 30) {
+        m_warmupFrames++;
+        return;
+    }
+
+    // Convert nanoseconds to milliseconds
+    double milliseconds = static_cast<double>(elapsed) / 1000000.0;
+
+    m_totalGpuTime += milliseconds;
+    m_benchmarkFrames++;
+
+    // Report average after 120 measured frames
+    if (m_benchmarkFrames >= 120) {
+        double averageMs = m_totalGpuTime / m_benchmarkFrames;
+
+        std::cout << "\n===== GPU BENCHMARK =====" << std::endl;
+        std::cout << "Mode: " << (m_renderMode == 7 ? "Deferred" : "Forward") << std::endl;
+        std::cout << "Lights: " << std::min(128, static_cast<int>(m_renderData.lights.size())) << std::endl;
+        std::cout << "Objects: " << m_renderData.shapes.size() << std::endl;
+        std::cout << "Resolution: " << m_fboWidth << " x " << m_fboHeight << std::endl;
+        std::cout << "Average GPU time: " << averageMs << " ms" << std::endl;
+        std::cout << "=========================\n" << std::endl;
+
+        m_benchmarkEnabled = false;
+        resetBenchmark();
+    }
+}
+
+
+
+//======end of gpu benchmarking
+
+
+
+
+void Realtime::cacheShaderUniforms(GLuint program, ShaderUniforms& uniforms) {
+    auto getUniform = [program](const std::string& name) {
+        return glGetUniformLocation(program, name.c_str());
+    };
+
+    uniforms.mvp = getUniform("mvp");
+    uniforms.model = getUniform("model");
+    uniforms.normalMatrix = getUniform("normalMatrix");
+    uniforms.cameraPos = getUniform("cameraPos");
+
+    uniforms.ka = getUniform("ka");
+    uniforms.kd = getUniform("kd");
+    uniforms.ks = getUniform("ks");
+
+    uniforms.materialAmbient = getUniform("materialAmbient");
+    uniforms.materialDiffuse = getUniform("materialDiffuse");
+    uniforms.materialSpecular = getUniform("materialSpecular");
+    uniforms.shininess = getUniform("shininess");
+
+    uniforms.diffuseTexture = getUniform("diffuseTexture");
+    uniforms.useTexture = getUniform("useTexture");
+    uniforms.textureRepeat = getUniform("textureRepeat");
+    uniforms.textureBlend = getUniform("textureBlend");
+
+    uniforms.lightCount = getUniform("lightCount");
+
+    for (int i = 0; i < 128; i++) {
+        std::string prefix = "lights[" + std::to_string(i) + "].";
+        LightUniforms& u = uniforms.lights[i];
+
+        u.type = getUniform(prefix + "type");
+        u.color = getUniform(prefix + "color");
+        u.position = getUniform(prefix + "position");
+        u.direction = getUniform(prefix + "direction");
+        u.attenuation = getUniform(prefix + "attenuation");
+        u.angle = getUniform(prefix + "angle");
+        u.penumbra = getUniform(prefix + "penumbra");
+    }
+}
+
+
+
+
+
+//===project 6 gear up. frame buffers
+
+void Realtime::createFramebuffer(int width, int height) {
+    deleteFramebuffer();
+
+    m_fboWidth = width;
+    m_fboHeight = height;
+
+    // Create and bind framebuffer
+    glGenFramebuffers(1, &m_sceneFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFBO);
+
+    // Color attachment
+    glGenTextures(1, &m_colorTexture);
+    glBindTexture(GL_TEXTURE_2D, m_colorTexture);
+
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_colorTexture, 0);
+
+    // Depth attachment
+    glGenTextures(1, &m_depthTexture);
+    glBindTexture(GL_TEXTURE_2D, m_depthTexture);
+
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_depthTexture, 0);
+
+    // Verify that all framebuffer attachments are valid
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        std::cerr << "Scene framebuffer is incomplete!" << std::endl;
+        deleteFramebuffer();
+    }
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    // Build G-buffer using the same viewport dimensions
+    if (m_sceneFBO != 0) createGBuffer();
+}
+
+void Realtime::deleteFramebuffer() {
+
+
+    // Release G-buffer framebuffer
+    if (m_gBufferFBO != 0) glDeleteFramebuffers(1, &m_gBufferFBO);
+
+    // Release G-buffer color attachments
+    GLuint gTextures[] = {
+        m_gPosition,
+        m_gNormal,
+        m_gDiffuse,
+        m_gAmbient,
+        m_gSpecular
+    };
+
+    glDeleteTextures(5, gTextures);
+
+    m_gBufferFBO = 0;
+    m_gPosition = 0;
+    m_gNormal = 0;
+    m_gDiffuse = 0;
+    m_gAmbient = 0;
+    m_gSpecular = 0;
+
+
+
+
+    if (m_colorTexture != 0) glDeleteTextures(1, &m_colorTexture);
+    if (m_depthTexture != 0) glDeleteTextures(1, &m_depthTexture);
+    if (m_sceneFBO != 0) glDeleteFramebuffers(1, &m_sceneFBO);
+
+    m_colorTexture = 0;
+    m_depthTexture = 0;
+    m_sceneFBO = 0;
+
+    m_fboWidth = 0;
+    m_fboHeight = 0;
+}
+
+GLuint Realtime::createGBufferTexture(GLenum attachment) {
+    GLuint texture = 0;
+
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+
+    // Floating-point storage preserves signed geometric data
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, m_fboWidth, m_fboHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+
+    // Sample exact per-pixel attributes without interpolation
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_2D, texture, 0);
+
+    return texture;
+}
+
+void Realtime::createGBuffer() {
+    glGenFramebuffers(1, &m_gBufferFBO);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_gBufferFBO);
+
+    // Allocate geometric and material attachments
+    m_gPosition = createGBufferTexture(GL_COLOR_ATTACHMENT0);
+    m_gNormal = createGBufferTexture(GL_COLOR_ATTACHMENT1);
+    m_gDiffuse = createGBufferTexture(GL_COLOR_ATTACHMENT2);
+    m_gAmbient = createGBufferTexture(GL_COLOR_ATTACHMENT3);
+    m_gSpecular = createGBufferTexture(GL_COLOR_ATTACHMENT4);
+
+    // Reuse existing depth texture
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_depthTexture, 0);
+
+    // Enable simultaneous writes to all five attachments
+    GLenum attachments[5] = {
+        GL_COLOR_ATTACHMENT0,
+        GL_COLOR_ATTACHMENT1,
+        GL_COLOR_ATTACHMENT2,
+        GL_COLOR_ATTACHMENT3,
+        GL_COLOR_ATTACHMENT4
+    };
+
+    glDrawBuffers(5, attachments);
+
+    // Validate framebuffer configuration
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        std::cerr << "G-buffer is incomplete: " << status << std::endl;
+        glDeleteFramebuffers(1, &m_gBufferFBO);
+        m_gBufferFBO = 0;
+    }
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 
 void Realtime::rebuildMeshes() {
     // PrimitiveType values 0-3 correspond to Cube, Cone, Cylinder, Sphere
@@ -216,45 +496,100 @@ void Realtime::rebuildMeshes() {
 
 
 
-
-
-
 void Realtime::paintGL() {
+    // Preserve Qt or screenshot framebuffer
+    GLint targetFBO = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &targetFBO);
+
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT, viewport);
+
+    int pixelWidth = viewport[2];
+    int pixelHeight = viewport[3];
+
+    if (pixelWidth <= 0 || pixelHeight <= 0) return;
+
+    // Allocate framebuffer resources outside measured region
+    if (m_sceneFBO == 0 || pixelWidth != m_fboWidth || pixelHeight != m_fboHeight) {
+        createFramebuffer(pixelWidth, pixelHeight);
+        resetBenchmark();
+    }
+
+    bool geometryPass = m_renderMode >= 2;
+    bool deferredPass = m_renderMode == 7;
+
+    // Forward rendering directly to destination framebuffer
+    if (m_renderMode == 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_CULL_FACE);
+
+        beginBenchmark();
+
+        renderScene(false);
+
+        endBenchmark();
+        return;
+    }
+
+    // Validate framebuffer and shader resources
+    if (m_sceneFBO == 0 || m_fullscreenShader == 0 ||
+        (geometryPass && (m_gBufferFBO == 0 || m_geometryShader == 0)) ||
+        (deferredPass && m_lightingShader == 0)) {
+
+        glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+        renderScene(false);
+        return;
+    }
+
+    if (deferredPass) beginBenchmark();
+
+    // Pass 1: Render geometry or forward color
+    glBindFramebuffer(GL_FRAMEBUFFER, geometryPass ? m_gBufferFBO : m_sceneFBO);
+    glViewport(0, 0, pixelWidth, pixelHeight);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+
+    renderScene(geometryPass);
+
+    // Pass 2: Return to destination framebuffer
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFBO);
+    glViewport(viewport[0], viewport[1], pixelWidth, pixelHeight);
+
     glClearColor(0.f, 0.f, 0.f, 1.f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    if (!m_sceneLoaded || m_shaderProgram == 0) return;
+    if (deferredPass) {
+        renderLightingPass();
+        endBenchmark();
+    } else {
+        renderFullscreen();
+    }
+}
 
-    // Scene camera
-    float aspect = static_cast<float>(width()) / std::max(1, height());
-    glm::mat4 view = m_camera.getViewMatrix();
-    glm::mat4 projection = m_camera.getProjectionMatrix(aspect, settings.nearPlane, settings.farPlane);
-    glm::vec3 eye = m_camera.getPosition();
 
-    glUseProgram(m_shaderProgram);
-
-    // Texture sampler uses texture unit 0
-    glActiveTexture(GL_TEXTURE0);
-    glUniform1i(m_uniforms.diffuseTexture, 0);
-
+void Realtime::uploadLightingUniforms(const ShaderUniforms& uniforms) {
     // Camera position for specular lighting
-    glUniform3f(m_uniforms.cameraPos, eye.x, eye.y, eye.z);
+    glm::vec3 eye = m_camera.getPosition();
+    glUniform3f(uniforms.cameraPos, eye.x, eye.y, eye.z);
 
     // Global lighting coefficients
     const SceneGlobalData& global = m_renderData.globalData;
-    glUniform1f(m_uniforms.ka, global.ka);
-    glUniform1f(m_uniforms.kd, global.kd);
-    glUniform1f(m_uniforms.ks, global.ks);
 
-    // Maximum eight simultaneous lights
-    int lightCount = std::min(8, static_cast<int>(m_renderData.lights.size()));
+    glUniform1f(uniforms.ka, global.ka);
+    glUniform1f(uniforms.kd, global.kd);
+    glUniform1f(uniforms.ks, global.ks);
 
-    glUniform1i(m_uniforms.lightCount, lightCount);
+    // Upload scene lights
+    int lightCount = std::min(128, static_cast<int>(m_renderData.lights.size()));
 
-    // Upload light data once per frame
+    glUniform1i(uniforms.lightCount, lightCount);
+
     for (int i = 0; i < lightCount; i++) {
         const SceneLightData& light = m_renderData.lights[i];
-        const LightUniforms& u = m_uniforms.lights[i];
+        const LightUniforms& u = uniforms.lights[i];
 
         glm::vec3 dir = glm::vec3(light.dir);
         if (glm::dot(dir, dir) > 1e-12f) dir = glm::normalize(dir);
@@ -266,8 +601,42 @@ void Realtime::paintGL() {
         glUniform3f(u.attenuation, light.function.x, light.function.y, light.function.z);
         glUniform1f(u.angle, light.angle);
         glUniform1f(u.penumbra, light.penumbra);
+    }
+}
 
 
+void Realtime::renderScene(bool geometryPass) {
+    // Select shader program and corresponding uniform locations
+    GLuint program = geometryPass ? m_geometryShader : m_shaderProgram;
+    const ShaderUniforms& uniforms = geometryPass ? m_geometryUniforms : m_uniforms;
+
+
+
+
+
+    // G-buffer alpha = 0 for background, 1 for valid geometry
+    glClearColor(0.f, 0.f, 0.f, geometryPass ? 0.f : 1.f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    if (!m_sceneLoaded || program == 0) return;
+
+    // Scene camera
+    float aspect = static_cast<float>(width()) / std::max(1, height());
+    glm::mat4 view = m_camera.getViewMatrix();
+    glm::mat4 projection = m_camera.getProjectionMatrix(aspect, settings.nearPlane, settings.farPlane);
+
+
+    glUseProgram(program);
+
+    // Texture sampler uses texture unit 0
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1i(uniforms.diffuseTexture, 0);
+
+    // Geometry pass only needs kd for diffuse material blending
+    if (geometryPass) {
+        glUniform1f(uniforms.kd, m_renderData.globalData.kd);
+    } else {
+        uploadLightingUniforms(uniforms);
     }
 
     // Render each object with its own CTM and material
@@ -283,17 +652,17 @@ void Realtime::paintGL() {
         glm::mat4 mvp = projection * view * model;
         glm::mat3 normalMatrix = glm::transpose(glm::inverse(glm::mat3(model)));
 
-        glUniformMatrix4fv(m_uniforms.mvp, 1, GL_FALSE, glm::value_ptr(mvp));
-        glUniformMatrix4fv(m_uniforms.model, 1, GL_FALSE, glm::value_ptr(model));
-        glUniformMatrix3fv(m_uniforms.normalMatrix, 1, GL_FALSE, glm::value_ptr(normalMatrix));
+        glUniformMatrix4fv(uniforms.mvp, 1, GL_FALSE, glm::value_ptr(mvp));
+        glUniformMatrix4fv(uniforms.model, 1, GL_FALSE, glm::value_ptr(model));
+        glUniformMatrix3fv(uniforms.normalMatrix, 1, GL_FALSE, glm::value_ptr(normalMatrix));
 
         // Object material
         const SceneMaterial& material = shape.primitive.material;
 
-        glUniform3f(m_uniforms.materialAmbient, material.cAmbient.r, material.cAmbient.g, material.cAmbient.b);
-        glUniform3f(m_uniforms.materialDiffuse, material.cDiffuse.r, material.cDiffuse.g, material.cDiffuse.b);
-        glUniform3f(m_uniforms.materialSpecular, material.cSpecular.r, material.cSpecular.g, material.cSpecular.b);
-        glUniform1f(m_uniforms.shininess, material.shininess);
+        glUniform3f(uniforms.materialAmbient, material.cAmbient.r, material.cAmbient.g, material.cAmbient.b);
+        glUniform3f(uniforms.materialDiffuse, material.cDiffuse.r, material.cDiffuse.g, material.cDiffuse.b);
+        glUniform3f(uniforms.materialSpecular, material.cSpecular.r, material.cSpecular.g, material.cSpecular.b);
+        glUniform1f(uniforms.shininess, material.shininess);
 
 
         //extra credit 1
@@ -309,9 +678,9 @@ void Realtime::paintGL() {
         bool hasTexture = settings.extraCredit1 && map.isUsed && texture != 0;
 
         // Upload texture parameters
-        glUniform1i(m_uniforms.useTexture, hasTexture ? 1 : 0);
-        glUniform2f(m_uniforms.textureRepeat, map.repeatU, map.repeatV);
-        glUniform1f(m_uniforms.textureBlend, std::clamp(material.blend, 0.f, 1.f));
+        glUniform1i(uniforms.useTexture, hasTexture ? 1 : 0);
+        glUniform2f(uniforms.textureRepeat, map.repeatU, map.repeatV);
+        glUniform1f(uniforms.textureBlend, std::clamp(material.blend, 0.f, 1.f));
 
         // Bind this object's texture
         glBindTexture(GL_TEXTURE_2D, hasTexture ? texture : m_fallbackTexture);
@@ -327,6 +696,115 @@ void Realtime::paintGL() {
 
 
 }
+
+void Realtime::renderFullscreen() {
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+
+    glUseProgram(m_fullscreenShader);
+
+    // Select the attachment to visualize
+    GLuint displayTexture = m_colorTexture;
+
+    switch (m_renderMode) {
+    case 2: displayTexture = m_gPosition; break;
+    case 3: displayTexture = m_gNormal; break;
+    case 4: displayTexture = m_gDiffuse; break;
+    case 5: displayTexture = m_gAmbient; break;
+    case 6: displayTexture = m_gSpecular; break;
+    default: break;
+    }
+
+    // Selected color or geometry attachment
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, displayTexture);
+    glUniform1i(glGetUniformLocation(m_fullscreenShader, "colorTexture"), 0);
+
+    // Shared depth texture
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, m_depthTexture);
+    glUniform1i(glGetUniformLocation(m_fullscreenShader, "depthTexture"), 1);
+
+    // Visualization parameters
+    glUniform1i(glGetUniformLocation(m_fullscreenShader, "renderMode"), m_renderMode);
+    glUniform1f(glGetUniformLocation(m_fullscreenShader, "nearPlane"), settings.nearPlane);
+    glUniform1f(glGetUniformLocation(m_fullscreenShader, "farPlane"), settings.farPlane);
+
+    glBindVertexArray(m_fullscreenVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glBindVertexArray(0);
+    glUseProgram(0);
+
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+}
+
+
+
+
+void Realtime::renderLightingPass() {
+    // Fullscreen lighting does not require geometry depth testing
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+
+    glUseProgram(m_lightingShader);
+
+    // Bind G-buffer textures to separate texture units
+    GLuint textures[5] = {
+        m_gPosition,
+        m_gNormal,
+        m_gDiffuse,
+        m_gAmbient,
+        m_gSpecular
+    };
+
+    const char* samplerNames[5] = {
+        "gPosition",
+        "gNormal",
+        "gDiffuse",
+        "gAmbient",
+        "gSpecular"
+    };
+
+    for (int i = 0; i < 5; i++) {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(GL_TEXTURE_2D, textures[i]);
+        glUniform1i(glGetUniformLocation(m_lightingShader, samplerNames[i]), i);
+    }
+
+    // Upload camera and scene lights
+    uploadLightingUniforms(m_lightingUniforms);
+
+    // Execute lighting shader across the screen
+    glBindVertexArray(m_fullscreenVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glBindVertexArray(0);
+    glUseProgram(0);
+
+    // Unbind G-buffer textures
+    for (int i = 0; i < 5; i++) {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    glActiveTexture(GL_TEXTURE0);
+
+    // Restore geometry rendering state
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+}
+
+
+
+
 
 void Realtime::resizeGL(int w, int h) {
     // Tells OpenGL how big the screen is
@@ -423,8 +901,53 @@ void Realtime::settingsChanged() {
 
 void Realtime::keyPressEvent(QKeyEvent *event) {
     if (event->isAutoRepeat()) return;
+
+
+    // B: Benchmark current lighting pipeline ::::: chatgpt
+    if (event->key() == Qt::Key_B) {
+        if (m_renderMode == 0 || m_renderMode == 7) {
+            if (m_timerQuery == 0 || !m_sceneLoaded) {
+                std::cout << "Benchmark unavailable." << std::endl;
+                return;
+            }
+
+            resetBenchmark();
+            m_benchmarkEnabled = true;
+
+            std::cout << "Starting GPU benchmark..." << std::endl;
+            update();
+        } else {
+            std::cout << "Select forward (1) or deferred (8) first." << std::endl;
+        }
+
+        return;
+    }
+
+
+    // Preserve original depth toggle
+    if (event->key() == Qt::Key_F) {
+        m_benchmarkEnabled = false;
+        resetBenchmark();
+
+        m_renderMode = m_renderMode == 1 ? 0 : 1;
+        update();
+        return;
+    }
+
+    // Select framebuffer visualization
+    if (event->key() >= Qt::Key_1 && event->key() <= Qt::Key_8) {
+        m_benchmarkEnabled = false;
+        resetBenchmark();
+
+        m_renderMode = event->key() - Qt::Key_1;
+        update();
+        return;
+    }
+
     m_keyMap[Qt::Key(event->key())] = true;
 }
+
+
 
 void Realtime::keyReleaseEvent(QKeyEvent *event) {
     if (event->isAutoRepeat()) return;

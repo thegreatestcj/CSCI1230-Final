@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Sets project name
-project(projects_realtime LANGUAGES CXX C)
+project(projects_final_gear_up LANGUAGES CXX C)
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
@@ -53,6 +53,8 @@ add_executable(${PROJECT_NAME}
     src/shapes/ShapeGenerator.h
     src/camera/RealtimeCamera.h
     src/camera/RealtimeCamera.cpp
+
+
 )
 
 # GLM: this creates its library and allows you to `#include "glm/..."`
@@ -79,6 +81,10 @@ qt6_add_resources(${PROJECT_NAME} "Resources"
     FILES
         resources/shaders/default.frag
         resources/shaders/default.vert
+        resources/shaders/fullscreen.frag
+        resources/shaders/fullscreen.vert
+        resources/shaders/geometry.frag
+        resources/shaders/lighting.frag
 )
 
 # GLEW: this provides support for Windows (including 64-bit)

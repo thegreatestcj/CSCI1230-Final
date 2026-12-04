@@ -13,7 +13,7 @@ struct Light {
     float penumbra;
 };
 
-uniform Light lights[8];
+uniform Light lights[128];
 uniform int lightCount;
 
 uniform vec3 cameraPos;
