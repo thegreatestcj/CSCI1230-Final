@@ -23,6 +23,10 @@ public:
     // target: R16G16B16A16_SFLOAT image with STORAGE usage, in GENERAL layout.
     void render(VkCommandBuffer cmd, VkImageView targetView, VkExtent2D extent, const CameraDesc& camera);
 
+    // For a renderer that traces against this scene itself (ray queries): records
+    // the pending TLAS rebuild and returns the structure, null without a scene.
+    VkAccelerationStructureKHR prepareAccel(VkCommandBuffer cmd);
+
     bool hasScene() const { return _sceneReady; }
     const Stats& stats() const { return _stats; }
 

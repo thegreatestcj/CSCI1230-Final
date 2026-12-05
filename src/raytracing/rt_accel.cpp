@@ -102,10 +102,12 @@ void SceneAccel::build(const SceneDesc& scene, Stats& stats)
 
     _instanceCount = static_cast<uint32_t>(scene.instances.size());
     _instanceMask.resize(_instanceCount);
+    _instanceCutout.assign(_instanceCount, 0);
     for (uint32_t i = 0; i < _instanceCount; ++i) {
         const InstanceDesc& instance = scene.instances[i];
         bool transmissive = instance.material < scene.materials.size() && scene.materials[instance.material].transmission > 0.f;
         _instanceMask[i] = transmissive ? kMaskTransmissive : kMaskOpaque;
+        _instanceCutout[i] = instance.material < scene.materials.size() && scene.materials[instance.material].alphaCutoff > 0.f;
         stats.triangleCount += scene.meshes[instance.mesh].indexCount / 3;
     }
     stats.instanceCount = _instanceCount;
@@ -245,6 +247,9 @@ void SceneAccel::writeInstances(uint32_t frameSlot, const std::vector<InstanceDe
         vkInstance.mask = _instanceMask[i];
         vkInstance.instanceShaderBindingTableRecordOffset = 0;
         vkInstance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        if (_instanceCutout[i]) {
+            vkInstance.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR; // run the any-hit shader
+        }
         vkInstance.accelerationStructureReference = _blas[instance.mesh].address;
         std::memcpy(out + i, &vkInstance, sizeof(vkInstance));
     }

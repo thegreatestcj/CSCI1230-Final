@@ -6,6 +6,7 @@
 #include <vk_types.h>
 
 #include "vk_descriptors.h"
+#include <optional>
 #include <unordered_map>
 #include <filesystem>
 
@@ -26,6 +27,7 @@ struct MaterialParams {
     float ior { 1.5f };
     uint32_t colorTexID { 0 };
     bool hasColorTexture { false };
+    float alphaCutoff { 0.f }; // > 0 for glTF alphaMode MASK
 };
 
 struct GLTFMaterial {

@@ -47,6 +47,7 @@ struct MaterialDesc {
     float transmission = 0.f;
     float ior = 1.5f;
     int32_t colorTexture = -1; // index into SceneDesc::textures, -1 = none
+    float alphaCutoff = 0.f; // > 0: cut-out material, texels with less alpha are holes
 
     bool operator==(const MaterialDesc&) const = default;
 };
@@ -100,6 +101,7 @@ struct Settings {
     float lightRadiusScale = 1.f;
     bool reflections = true;
     bool refraction = true;
+    bool cutouts = true; // alpha-masked materials have holes
     bool globalIllumination = false;
     int aoSamples = 0;
     float aoRadius = 1.f;

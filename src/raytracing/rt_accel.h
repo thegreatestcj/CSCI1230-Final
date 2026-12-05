@@ -37,6 +37,7 @@ private:
 
     std::vector<Accel> _blas;
     std::vector<uint8_t> _instanceMask;
+    std::vector<uint8_t> _instanceCutout;
     Accel _tlas;
     Buffer _tlasScratch;
     std::vector<Buffer> _instanceBuffers; // one per frame in flight

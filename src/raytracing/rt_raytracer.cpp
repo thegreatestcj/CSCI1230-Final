@@ -39,8 +39,10 @@ struct GpuMaterial {
     float transmission;
     float ior;
     int32_t colorTexture;
+    float alphaCutoff;
+    float pad[3];
 };
-static_assert(sizeof(GpuMaterial) == 48);
+static_assert(sizeof(GpuMaterial) == 64);
 
 struct GpuInstance {
     uint64_t vertexAddress;
@@ -71,6 +73,7 @@ enum FrameFlags : uint32_t {
     kFlagRefraction = 1 << 4,
     kFlagGlobalIllumination = 1 << 5,
     kFlagTonemap = 1 << 6,
+    kFlagCutouts = 1 << 7,
 };
 
 enum Binding : uint32_t {
@@ -175,17 +178,18 @@ bool RayTracer::createPipeline(const std::string& shaderDir)
 {
     const VkShaderStageFlags rgen = VK_SHADER_STAGE_RAYGEN_BIT_KHR;
     const VkShaderStageFlags chit = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR;
+    const VkShaderStageFlags hit = chit | VK_SHADER_STAGE_ANY_HIT_BIT_KHR;
     const VkShaderStageFlags miss = VK_SHADER_STAGE_MISS_BIT_KHR;
 
     std::array<VkDescriptorSetLayoutBinding, kBindingCount> bindings {};
     bindings[kBindTlas] = { kBindTlas, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, rgen };
     bindings[kBindAccum] = { kBindAccum, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, rgen };
     bindings[kBindOutput] = { kBindOutput, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, rgen };
-    bindings[kBindFrame] = { kBindFrame, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, rgen | chit | miss };
-    bindings[kBindInstances] = { kBindInstances, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, chit };
-    bindings[kBindMaterials] = { kBindMaterials, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, chit };
+    bindings[kBindFrame] = { kBindFrame, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, rgen | hit | miss };
+    bindings[kBindInstances] = { kBindInstances, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, hit };
+    bindings[kBindMaterials] = { kBindMaterials, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, hit };
     bindings[kBindLights] = { kBindLights, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, rgen };
-    bindings[kBindTextures] = { kBindTextures, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextures, chit };
+    bindings[kBindTextures] = { kBindTextures, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxTextures, hit };
 
     std::array<VkDescriptorBindingFlags, kBindingCount> bindingFlags {};
     bindingFlags[kBindTextures] = VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
@@ -213,14 +217,15 @@ bool RayTracer::createPipeline(const std::string& shaderDir)
         const char* file;
         VkShaderStageFlagBits stage;
     };
-    const std::array<StageSource, 4> sources { {
+    const std::array<StageSource, 5> sources { {
         { "raytrace.rgen.spv", VK_SHADER_STAGE_RAYGEN_BIT_KHR },
         { "raytrace.rmiss.spv", VK_SHADER_STAGE_MISS_BIT_KHR },
         { "shadow.rmiss.spv", VK_SHADER_STAGE_MISS_BIT_KHR },
         { "raytrace.rchit.spv", VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR },
+        { "raytrace.rahit.spv", VK_SHADER_STAGE_ANY_HIT_BIT_KHR },
     } };
 
-    std::array<VkPipelineShaderStageCreateInfo, 4> stages {};
+    std::array<VkPipelineShaderStageCreateInfo, 5> stages {};
     bool loaded = true;
     for (size_t i = 0; i < sources.size(); ++i) {
         stages[i] = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
@@ -242,6 +247,7 @@ bool RayTracer::createPipeline(const std::string& shaderDir)
     groups[3].type = VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR;
     groups[3].generalShader = VK_SHADER_UNUSED_KHR;
     groups[3].closestHitShader = 3;
+    groups[3].anyHitShader = 4; // only reached by instances flagged as not opaque
 
     VkResult result = VK_ERROR_INITIALIZATION_FAILED;
     if (loaded) {
@@ -465,6 +471,7 @@ void RayTracer::setScene(const SceneDesc& scene)
         gpu.transmission = material.transmission;
         gpu.ior = material.ior;
         gpu.colorTexture = material.colorTexture < static_cast<int32_t>(_textures.size()) ? material.colorTexture : -1;
+        gpu.alphaCutoff = material.alphaCutoff;
         gpuMaterials[i] = gpu;
     }
 
@@ -508,6 +515,19 @@ void RayTracer::readTimestamps(uint32_t slot)
         _stats.gpuTlasRebuildMs = static_cast<float>(static_cast<double>(ticks[1] - ticks[0]) * msPerTick);
         _stats.gpuTraceMs = static_cast<float>(static_cast<double>(ticks[2] - ticks[1]) * msPerTick);
     }
+}
+
+VkAccelerationStructureKHR RayTracer::prepareAccel(VkCommandBuffer cmd)
+{
+    if (!_sceneReady) {
+        return VK_NULL_HANDLE;
+    }
+    if (_instancesDirty) {
+        _accel.cmdRebuildTlas(cmd, _frameCounter++ % _ctx.framesInFlight, _instances);
+        _instancesDirty = false;
+        _resetRequested = true;
+    }
+    return _accel.tlas();
 }
 
 void RayTracer::render(VkCommandBuffer cmd, VkImageView targetView, VkExtent2D extent, const CameraDesc& camera)
@@ -555,7 +575,8 @@ void RayTracer::render(VkCommandBuffer cmd, VkImageView targetView, VkExtent2D e
         | (settings.reflections ? kFlagReflections : 0)
         | (settings.refraction ? kFlagRefraction : 0)
         | (settings.globalIllumination ? kFlagGlobalIllumination : 0)
-        | (settings.tonemap ? kFlagTonemap : 0);
+        | (settings.tonemap ? kFlagTonemap : 0)
+        | (settings.cutouts ? kFlagCutouts : 0);
     frame.debugView = settings.debugView;
     std::memcpy(_frameBuffers[slot].mapped, &frame, sizeof(frame));
 

@@ -43,7 +43,7 @@ struct Scene {
     std::function<void(Scene&, float seconds)> animate;
 };
 
-// Scene names: structure, cornell, shapes, grid, unique, lights, animated, empty, or gltf:<path>.
+// Scene names: structure, sponza, cornell, shapes, grid, unique, lights, animated, empty, or gltf:<path>.
 // size is the scene's own object count (0 = default).
 std::vector<std::string> sceneNames();
 Scene makeScene(VulkanEngine& engine, const std::string& name, int size);

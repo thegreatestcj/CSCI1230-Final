@@ -9,6 +9,7 @@ const uint FLAG_REFLECTIONS = 1u << 3;
 const uint FLAG_REFRACTION = 1u << 4;
 const uint FLAG_GI = 1u << 5;
 const uint FLAG_TONEMAP = 1u << 6;
+const uint FLAG_CUTOUTS = 1u << 7;
 
 const int DEBUG_NORMALS = 1;
 const int DEBUG_BASE_COLOR = 2;

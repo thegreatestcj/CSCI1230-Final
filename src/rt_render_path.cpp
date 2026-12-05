@@ -53,6 +53,7 @@ rt::MaterialDesc toRtMaterial(const GLTFMaterial* material)
     out.transmission = p.transmission;
     out.ior = p.ior;
     out.colorTexture = p.hasColorTexture ? static_cast<int32_t>(p.colorTexID) : -1;
+    out.alphaCutoff = p.alphaCutoff;
     return out;
 }
 
@@ -160,6 +161,7 @@ void RtRenderPath::render(VulkanEngine& engine, VkCommandBuffer cmd, const Frame
     // Skip the first frames so the average is not skewed by warm-up.
     if (++_framesRendered > 8 && _tracer.stats().gpuTraceMs > 0.f) {
         _traceMsSum += _tracer.stats().gpuTraceMs;
+        _traceMsMax = std::max<double>(_traceMsMax, _tracer.stats().gpuTraceMs);
         _tlasMsSum += _tracer.stats().gpuTlasRebuildMs;
         _traceMsSamples++;
     }
@@ -193,6 +195,7 @@ void RtRenderPath::drawUi(VulkanEngine& engine)
         ImGui::Checkbox("Reflections", &s.reflections);
         ImGui::SameLine();
         ImGui::Checkbox("Refraction", &s.refraction);
+        ImGui::Checkbox("Cut-out materials", &s.cutouts);
         ImGui::Checkbox("Global illumination", &s.globalIllumination);
         ImGui::SliderInt("AO samples", &s.aoSamples, 0, 16);
         ImGui::SliderFloat("AO radius", &s.aoRadius, 0.05f, 10.f);
@@ -226,6 +229,7 @@ bool RtRenderPath::applyOption(const std::string& key, const std::string& value)
     else if (key == "light_radius") s.lightRadiusScale = f;
     else if (key == "reflections") s.reflections = on;
     else if (key == "refraction") s.refraction = on;
+    else if (key == "cutouts") s.cutouts = on;
     else if (key == "gi") s.globalIllumination = on;
     else if (key == "ao") s.aoSamples = i;
     else if (key == "ao_radius") s.aoRadius = f;
@@ -246,8 +250,8 @@ std::string RtRenderPath::statsJson() const
     const double traceMs = _traceMsSamples > 0 ? _traceMsSum / _traceMsSamples : stats.gpuTraceMs;
     const double tlasMs = _traceMsSamples > 0 ? _tlasMsSum / _traceMsSamples : stats.gpuTlasRebuildMs;
     return fmt::format(
-        "\"gpu_trace_ms\": {:.4f}, \"gpu_tlas_rebuild_ms\": {:.4f}, \"instances\": {}, \"blas_count\": {}, \"triangles\": {}, \"unique_triangles\": {}, "
+        "\"gpu_trace_ms\": {:.4f}, \"gpu_trace_ms_max\": {:.4f}, \"gpu_tlas_rebuild_ms\": {:.4f}, \"instances\": {}, \"blas_count\": {}, \"triangles\": {}, \"unique_triangles\": {}, "
         "\"blas_build_ms\": {:.3f}, \"tlas_build_ms\": {:.3f}, \"accel_mb\": {:.3f}, \"accumulated_frames\": {}",
-        traceMs, tlasMs, stats.instanceCount, stats.blasCount, stats.triangleCount, stats.uniqueTriangleCount,
+        traceMs, _traceMsMax, tlasMs, stats.instanceCount, stats.blasCount, stats.triangleCount, stats.uniqueTriangleCount,
         stats.blasBuildMs, stats.tlasBuildMs, stats.accelMemoryBytes / (1024.0 * 1024.0), stats.accumulatedFrames);
 }

@@ -8,7 +8,7 @@
 // both the engine's types and rt:: types.
 class RtRenderPath : public IRenderPath {
 public:
-    const char* name() const override { return "Ray tracing (Vulkan KHR)"; }
+    const char* name() const override { return "Vulkan GPU Raytracing"; }
     const char* key() const override { return "rt"; }
 
     bool init(VulkanEngine& engine) override;
@@ -17,6 +17,13 @@ public:
     void drawUi(VulkanEngine& engine) override;
     bool applyOption(const std::string& key, const std::string& value) override;
     std::string statsJson() const override;
+
+    // For the deferred path's shadow rays: the scene's TLAS, up to date for this frame.
+    VkAccelerationStructureKHR prepareAccel(VulkanEngine& engine, VkCommandBuffer cmd)
+    {
+        syncScene(engine);
+        return _tracer.prepareAccel(cmd);
+    }
 
 private:
     void syncScene(VulkanEngine& engine);
@@ -27,6 +34,7 @@ private:
     size_t _objectCount { 0 };
 
     double _traceMsSum { 0.0 };
+    double _traceMsMax { 0.0 };
     double _tlasMsSum { 0.0 };
     uint32_t _traceMsSamples { 0 };
     uint32_t _framesRendered { 0 };

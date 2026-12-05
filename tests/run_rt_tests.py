@@ -34,9 +34,15 @@ OUT = ROOT / "tests" / "out"
 
 
 def case(name, scene="cornell", size=0, frames=128, res=(960, 540), renderer="rt", then=None, hold=None, look=None,
-         expect=None, **settings):
+         camera=None, expect=None, **settings):
     return dict(name=name, scene=scene, size=size, frames=frames, res=res, renderer=renderer, then=then, hold=hold, look=look,
-                expect=expect, settings=settings)
+                camera=camera, expect=expect, settings=settings)
+
+
+# Sponza is downloaded by tests/fetch_assets.py; its cases are skipped while it is missing.
+SPONZA = (ROOT / "assets" / "sponza" / "Sponza.gltf").exists()
+SPONZA_LOOK = dict(ambient=0.3, ao=4, ao_radius=2, soft=1)
+PLANT_VIEW = (-4.2, 1.1, 1.0, -8, 60)
 
 
 # One feature changed at a time against the same scene, so each image pair shows one effect.
@@ -85,6 +91,11 @@ SCENES = [
     case("animated_t30", scene="animated", frames=30, spp=8),
     case("animated_t90", scene="animated", frames=90, spp=8),
     case("animated_100_objects", scene="animated", size=100, frames=60, spp=8),
+    case("sponza", scene="sponza", **SPONZA_LOOK),
+    case("sponza_upper_floor", scene="sponza", camera=(-9.0, 5.6, -0.4, -8, 90), **SPONZA_LOOK),
+    case("sponza_one_frame", scene="sponza", frames=16, accumulate=0, spp=4, **SPONZA_LOOK),
+    case("sponza_cutouts_on", scene="sponza", camera=PLANT_VIEW, **SPONZA_LOOK),
+    case("sponza_cutouts_off", scene="sponza", camera=PLANT_VIEW, cutouts=0, **SPONZA_LOOK),
 ]
 
 # Timings against object count, mesh count, resolution and ray budget.
@@ -96,7 +107,9 @@ SCALE = (
     + [case(f"perf_spp_{n}", frames=64, res=(1280, 720), spp=n) for n in (1, 2, 4, 8)]
     + [case(f"perf_lights_{n}", scene="lights", size=n, frames=64, res=(1280, 720)) for n in (1, 16, 64, 256)]
     + [case("perf_structure", scene="structure", frames=64, res=(1280, 720)),
-       case("perf_animated_tlas_rebuild", scene="animated", size=1000, frames=64, res=(1280, 720))]
+       case("perf_animated_tlas_rebuild", scene="animated", size=1000, frames=64, res=(1280, 720)),
+       case("perf_sponza", scene="sponza", frames=64, res=(1280, 720)),
+       case("perf_sponza_clip_settings", scene="sponza", frames=64, res=(1280, 720), accumulate=0, spp=4, **SPONZA_LOOK)]
 )
 
 EDGE = [
@@ -173,6 +186,8 @@ def run_case(suite, c, validation, timeout):
         cmd += ["--hold", c["hold"]]
     if c["look"]:
         cmd += ["--look", f"{c['look'][0]},{c['look'][1]}"]
+    if c["camera"]:
+        cmd += ["--camera", ",".join(str(v) for v in c["camera"])]
     if validation:
         cmd.append("--validation")
 
@@ -281,7 +296,8 @@ def cross_checks(results):
     pairs = [("features", "base", "shadows_off"), ("features", "base", "reflections_off"), ("features", "base", "refraction_off"),
              ("features", "base", "shadows_soft"), ("features", "bounces_0", "bounces_2"), ("features", "ambient_no_ao", "ambient_ao"),
              ("features", "base_no_sky", "gi_on"), ("features", "dof_off", "dof_near_focus"), ("features", "dof_near_focus", "dof_far_focus"),
-             ("features", "aa_off", "aa_on"), ("scenes", "animated_t30", "animated_t90")]
+             ("features", "aa_off", "aa_on"), ("scenes", "animated_t30", "animated_t90"),
+             ("scenes", "sponza_cutouts_off", "sponza_cutouts_on")]
     if Image is not None:
         for suite, first, second in pairs:
             a, b = get(suite, first), get(suite, second)
@@ -375,6 +391,9 @@ def main():
     results = []
     for suite in args.suites or list(SUITES):
         for c in SUITES[suite]:
+            if c["scene"] == "sponza" and not SPONZA:
+                print(f"[{suite}] {c['name']:<28} skipped: run tests/fetch_assets.py first", flush=True)
+                continue
             r = run_case(suite, c, args.validation, args.timeout)
             results.append(r)
             trace = r["stats"].get("gpu_trace_ms", "-")

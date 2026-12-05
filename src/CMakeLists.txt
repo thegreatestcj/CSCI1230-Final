@@ -16,6 +16,8 @@ add_executable(${TARGET_NAME}
         render_path.h
         rt_render_path.h
         rt_render_path.cpp
+        deferred_render_path.h
+        deferred_render_path.cpp
         scenes/scene.h
         scenes/scenes.cpp
 )

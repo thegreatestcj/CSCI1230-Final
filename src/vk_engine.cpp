@@ -24,6 +24,7 @@
 #include "vk_mem_alloc.h"
 
 #include "rt_render_path.h"
+#include "deferred_render_path.h"
 
 // we want to immediately abort when there is an error. In normal engines this
 // would give an error message to the user, or perform a dump of state.
@@ -637,6 +638,9 @@ void VulkanEngine::run()
         const float rawDelta = std::chrono::duration<float>(frameTop - lastFrame).count();
         _frameDelta = std::min(rawDelta, 0.1f);
         _clampedSeconds += rawDelta - _frameDelta;
+        if (options.fixedStep) {
+            _frameDelta = 1.f / 60.f; // recorded clips play back at 60 frames per second
+        }
         _runSeconds = std::chrono::duration<double>(frameTop - runStart).count();
         lastFrame = frameTop;
 
@@ -790,6 +794,9 @@ void VulkanEngine::run()
         stats.frametime = elapsed.count() / 1000.f;
 
         const bool capturing = options.captureFrames > 0;
+        if (capturing && !options.recordDir.empty()) {
+            save_screenshot(fmt::format("{}/frame_{:05d}.png", options.recordDir, _frameNumber));
+        }
         _sceneTime += capturing ? 1.f / 60.f : stats.frametime / 1000.f;
         if (capturing) {
             if (_frameNumber > 8) {
@@ -809,6 +816,9 @@ void VulkanEngine::run()
 
 void VulkanEngine::update_scene()
 {
+	if (options.captureFrames > 0) {
+		mainCamera.yaw += glm::radians(options.turnRate) * _frameDelta;
+	}
 	mainCamera.update(_frameDelta);
 
 	glm::mat4 view = mainCamera.getViewMatrix();
@@ -854,7 +864,12 @@ void VulkanEngine::load_scene(const std::string& name, int size)
     mainCamera.position = _scene.cameraPosition;
     mainCamera.pitch = _scene.cameraPitch;
     mainCamera.yaw = _scene.cameraYaw;
-    mainCamera.speed = _scene.cameraSpeed;
+    mainCamera.speed = options.cameraSpeed > 0.f ? options.cameraSpeed : _scene.cameraSpeed;
+    if (options.cameraPose.size() == 5) {
+        mainCamera.position = { options.cameraPose[0], options.cameraPose[1], options.cameraPose[2] };
+        mainCamera.pitch = glm::radians(options.cameraPose[3]);
+        mainCamera.yaw = glm::radians(options.cameraPose[4]);
+    }
 
     if (_culler) {
         _culler->onSceneChanged(drawCommands.OpaqueSurfaces);
@@ -874,6 +889,7 @@ void VulkanEngine::init_render_paths()
 {
     std::vector<std::unique_ptr<IRenderPath>> candidates;
     candidates.push_back(std::make_unique<RtRenderPath>());
+    candidates.push_back(std::make_unique<DeferredRenderPath>());
 
     for (auto& path : candidates) {
         if (path->init(*this)) {
@@ -903,7 +919,7 @@ void VulkanEngine::draw_renderer_ui()
     if (ImGui::Begin("Renderer")) {
         const char* current = active_render_path() ? active_render_path()->name() : "Forward (built-in)";
         if (ImGui::BeginCombo("Render path", current)) {
-            if (ImGui::Selectable("Forward (built-in)", _activeRenderPath < 0)) {
+            if (ImGui::Selectable("Forward", _activeRenderPath < 0)) {
                 _activeRenderPath = -1;
             }
             for (int i = 0; i < (int)_renderPaths.size(); i++) {
@@ -1178,6 +1194,11 @@ void VulkanEngine::init_vulkan()
     _rayTracingSupported = physicalDevice.enable_extensions_if_present(rt::requiredDeviceExtensions())
         && physicalDevice.enable_extension_features_if_present(accelFeatures)
         && physicalDevice.enable_extension_features_if_present(rtPipelineFeatures);
+    // Ray queries let the deferred path trace shadow rays from its lighting shader.
+    VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+    rayQueryFeatures.rayQuery = VK_TRUE;
+    _rayQuerySupported = _rayTracingSupported && physicalDevice.enable_extension_if_present(VK_KHR_RAY_QUERY_EXTENSION_NAME)
+        && physicalDevice.enable_extension_features_if_present(rayQueryFeatures);
 
     // physicalDevice.features.
     // create the final vulkan device

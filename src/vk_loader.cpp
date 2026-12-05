@@ -13,7 +13,7 @@
 #include <fastgltf/util.hpp>
 
 
-std::optional<AllocatedImage> load_image(VulkanEngine* engine, fastgltf::Asset& asset, fastgltf::Image& image)
+std::optional<AllocatedImage> load_image(VulkanEngine* engine, fastgltf::Asset& asset, fastgltf::Image& image, const std::filesystem::path& directory)
 {
     AllocatedImage newImage {};
 
@@ -27,8 +27,8 @@ std::optional<AllocatedImage> load_image(VulkanEngine* engine, fastgltf::Asset& 
                 assert(filePath.uri.isLocalPath()); // We're only capable of loading
                                                     // local files.
 
-                const std::string path(filePath.uri.path().begin(),
-                    filePath.uri.path().end()); // Thanks C++.
+                // URIs are relative to the glTF file, not to the working directory.
+                const std::string path = (directory / std::string(filePath.uri.path().begin(), filePath.uri.path().end())).string();
                 unsigned char* data = stbi_load(path.c_str(), &width, &height, &nrChannels, 4);
                 if (data) {
                     VkExtent3D imagesize;
@@ -201,11 +201,12 @@ std::optional<std::shared_ptr<LoadedGLTF>> loadGltf(VulkanEngine* engine, std::s
 
     // load all textures
     for (fastgltf::Image& image : gltf.images) {
-        std::optional<AllocatedImage> img = load_image(engine, gltf, image);
+        std::optional<AllocatedImage> img = load_image(engine, gltf, image, path.parent_path());
 
         if (img.has_value()) {
             images.push_back(*img);
-            file.images[image.name.c_str()] = *img;
+            // Unnamed images must not share one map entry, or all but one would never be freed.
+            file.images[fmt::format("{}#{}", std::string_view(image.name), images.size())] = *img;
             //imageIDs.push_back( engine->texCache.AddTexture(materialResources.colorImage.imageView, materialResources.colorSampler, );
 			
         } else {
@@ -278,6 +279,7 @@ std::optional<std::shared_ptr<LoadedGLTF>> loadGltf(VulkanEngine* engine, std::s
         newMat->params.ior = static_cast<float>(mat.ior.value_or(1.5f));
         newMat->params.colorTexID = constants.colorTexID;
         newMat->params.hasColorTexture = mat.pbrData.baseColorTexture.has_value();
+        newMat->params.alphaCutoff = mat.alphaMode == fastgltf::AlphaMode::Mask ? static_cast<float>(mat.alphaCutoff) : 0.f;
 
 		// write material parameters to buffer
 		sceneMaterialConstants[data_index] = constants;

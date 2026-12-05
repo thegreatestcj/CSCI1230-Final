@@ -7,50 +7,7 @@
 
 #include "rt_common.glsl"
 
-struct Vertex {
-    vec3 position;
-    float u;
-    vec3 normal;
-    float v;
-    vec4 color;
-};
-
-layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer VertexBuffer {
-    Vertex vertices[];
-};
-
-layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer IndexBuffer {
-    uint indices[];
-};
-
-struct Instance {
-    VertexBuffer vertices;
-    IndexBuffer indices;
-    uint firstIndex;
-    uint material;
-    uint pad0;
-    uint pad1;
-};
-
-struct Material {
-    vec4 baseColor;
-    vec3 emissive;
-    float metallic;
-    float roughness;
-    float transmission;
-    float ior;
-    int colorTexture;
-};
-
-layout(set = 0, binding = 4, std430) readonly buffer Instances {
-    Instance instances[];
-};
-
-layout(set = 0, binding = 5, std430) readonly buffer Materials {
-    Material materials[];
-};
-
-layout(set = 0, binding = 7) uniform sampler2D textures[];
+#include "rt_scene.glsl"
 
 layout(location = 0) rayPayloadInEXT HitPayload payload;
 hitAttributeEXT vec2 attribs;

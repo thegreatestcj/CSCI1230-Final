@@ -293,6 +293,7 @@ public:
 
     AppOptions options;
     bool _rayTracingSupported { false };
+    bool _rayQuerySupported { false };
     float _fovYDegrees { 70.f };
 
     // Current scene. _sceneVersion changes whenever it is replaced.

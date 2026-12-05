@@ -1,0 +1,35 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "rt_common.glsl"
+#include "rt_scene.glsl"
+
+hitAttributeEXT vec2 attribs;
+
+// Runs only for instances with a cut-out material: drops hits on transparent texels.
+void main()
+{
+    if (!hasFlag(FLAG_CUTOUTS)) {
+        return;
+    }
+    Instance instance = instances[gl_InstanceCustomIndexEXT];
+    Material material = materials[instance.material];
+
+    float alpha = material.baseColor.a;
+    if (material.colorTexture >= 0) {
+        uint base = instance.firstIndex + 3u * uint(gl_PrimitiveID);
+        Vertex v0 = instance.vertices.vertices[instance.indices.indices[base + 0u]];
+        Vertex v1 = instance.vertices.vertices[instance.indices.indices[base + 1u]];
+        Vertex v2 = instance.vertices.vertices[instance.indices.indices[base + 2u]];
+        vec3 bary = vec3(1.0 - attribs.x - attribs.y, attribs.x, attribs.y);
+        vec2 uv = vec2(v0.u, v0.v) * bary.x + vec2(v1.u, v1.v) * bary.y + vec2(v2.u, v2.v) * bary.z;
+        alpha *= textureLod(textures[nonuniformEXT(material.colorTexture)], uv, 0.0).a;
+    }
+    if (alpha < material.alphaCutoff) {
+        ignoreIntersectionEXT;
+    }
+}

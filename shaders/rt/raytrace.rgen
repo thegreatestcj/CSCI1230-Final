@@ -35,7 +35,7 @@ float traceVisibility(vec3 origin, vec3 dir, float tMax)
 {
     visibility = 0.0;
     traceRayEXT(tlas,
-        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsOpaqueEXT,
+        gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT,
         MASK_OPAQUE, 0, 0, 1, origin, 0.0, dir, tMax, 1);
     return visibility;
 }
@@ -151,7 +151,7 @@ vec3 tracePath(vec3 origin, vec3 dir, inout uint seed)
     vec3 throughput = vec3(1.0);
 
     for (uint bounce = 0u; bounce <= frame.maxBounces; ++bounce) {
-        traceRayEXT(tlas, gl_RayFlagsOpaqueEXT, MASK_ALL, 0, 0, 0, origin, 0.0, dir, T_MAX, 0);
+        traceRayEXT(tlas, gl_RayFlagsNoneEXT, MASK_ALL, 0, 0, 0, origin, 0.0, dir, T_MAX, 0);
 
         if (payload.t < 0.0) {
             radiance += throughput * skyRadiance(dir);

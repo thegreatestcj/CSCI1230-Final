@@ -631,9 +631,16 @@ Scene makeFromFile(VulkanEngine& engine, const std::string& path)
 
 } // namespace
 
+// Not part of the repository: see tests/fetch_assets.py.
+const char* const kSponzaPath = "../assets/sponza/Sponza.gltf";
+
 std::vector<std::string> sceneNames()
 {
-    return { "structure", "cornell", "shapes", "grid", "unique", "lights", "animated", "empty" };
+    std::vector<std::string> names { "structure", "cornell", "shapes", "grid", "unique", "lights", "animated", "empty" };
+    if (std::filesystem::exists(kSponzaPath)) {
+        names.insert(names.begin() + 1, "sponza");
+    }
+    return names;
 }
 
 Scene makeScene(VulkanEngine& engine, const std::string& name, int size)
@@ -653,6 +660,15 @@ Scene makeScene(VulkanEngine& engine, const std::string& name, int size)
         scene = makeAnimated(engine, size);
     } else if (name == "empty") {
         scene.lights.push_back(sun({ -0.4f, -1.f, -0.3f }, 2.f));
+    } else if (name == "sponza") {
+        // Courtyard open to the sky: the sun comes in through the roof opening.
+        scene = makeFromFile(engine, kSponzaPath);
+        scene.lights.clear();
+        scene.lights.push_back(sun({ -0.5f, -1.f, -0.16f }, 7.f));
+        scene.cameraPosition = { -9.5f, 1.7f, -0.4f };
+        scene.cameraPitch = 0.08f;
+        scene.cameraYaw = glm::half_pi<float>();
+        scene.cameraSpeed = 3.f;
     } else if (name.rfind("gltf:", 0) == 0) {
         scene = makeFromFile(engine, name.substr(5));
     } else {
